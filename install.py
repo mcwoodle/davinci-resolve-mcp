@@ -69,6 +69,16 @@ def platform_name():
     if is_linux():   return "Linux"
     return SYSTEM
 
+def wsl_to_win(wsl_path):
+    """Convert a WSL path to a Windows path using wslpath."""
+    if not is_wsl() or not wsl_path:
+        return str(wsl_path)
+    try:
+        res = subprocess.run(["wslpath", "-w", str(wsl_path)], capture_output=True, text=True, check=True)
+        return res.stdout.strip()
+    except Exception:
+        return str(wsl_path)
+
 # ─── Resolve Path Detection ──────────────────────────────────────────────────
 
 RESOLVE_PATHS = {
@@ -291,19 +301,29 @@ CLIENT_IDS = [c["id"] for c in MCP_CLIENTS]
 # ─── Server Entry Builder ────────────────────────────────────────────────────
 
 def build_server_entry(python_path, server_path, api_path):
-    """Build the MCP server config entry. Server handles env setup internally."""
+    """Build the MCP server config entry."""
+    command = str(python_path)
+    args = [str(server_path)]
+
+    if is_wsl():
+        # Bridge via wsl_bridge_launcher.py
+        launcher = Path(__file__).resolve().parent / "src" / "utils" / "wsl" / "wsl_bridge_launcher.py"
+        command = "python3"
+        args = [str(launcher), str(server_path)]
+
     return {
-        "command": str(python_path),
-        "args": [str(server_path)],
+        "command": command,
+        "args": args,
     }
 
 
 def build_zed_entry(python_path, server_path, api_path):
-    """Build Zed-specific server entry (different format)."""
+    """Build Zed-specific server entry."""
+    entry = build_server_entry(python_path, server_path, api_path)
     return {
         "command": {
-            "path": str(python_path),
-            "args": [str(server_path)],
+            "path": entry["command"],
+            "args": entry["args"],
         },
         "settings": {},
     }
@@ -412,7 +432,7 @@ def get_venv_python(venv_path):
 
 
 def install_dependencies(venv_path, project_dir):
-    """Install Python dependencies into the venv."""
+    """Install Python dependencies into the venv (and Windows Python if in WSL)."""
     python_path = get_venv_python(venv_path)
     req_file = project_dir / "requirements.txt"
 
@@ -431,6 +451,43 @@ def install_dependencies(venv_path, project_dir):
             check=True, capture_output=True
         )
 
+    if is_wsl():
+        check_windows_dependencies(req_file)
+
+
+def check_windows_dependencies(req_file=None):
+    """Ensure mcp and other dependencies are installed in Windows Python."""
+    if not is_wsl():
+        return
+
+    print(f"  {dim('Checking Windows Python dependencies...')}")
+    try:
+        # Check if mcp is already there
+        res = subprocess.run(
+            ["python.exe", "-c", "import mcp; print('ok')"],
+            capture_output=True, text=True
+        )
+        if res.stdout.strip() == "ok":
+            print(f"  Windows MCP: {green('OK')}")
+            return
+
+        print(f"  Windows MCP: {yellow('Missing')} — installing...")
+        subprocess.run(
+            ["python.exe", "-m", "pip", "install", "-q", "mcp[cli]", "httpx"],
+            check=True, capture_output=True
+        )
+
+        if req_file and req_file.exists():
+            win_req = wsl_to_win(req_file)
+            subprocess.run(
+                ["python.exe", "-m", "pip", "install", "-q", "-r", win_req],
+                check=True, capture_output=True
+            )
+        print(f"  Windows Dependencies: {green('Installed')}")
+    except Exception as e:
+        print(f"  {yellow('Warning:')} Could not install dependencies to Windows Python: {e}")
+        print(f"  {dim('You may need to run: python.exe -m pip install mcp[cli] httpx in Windows.')}")
+
 # ─── Connection Verification ─────────────────────────────────────────────────
 
 def verify_resolve_connection(python_path, api_path):
@@ -438,9 +495,16 @@ def verify_resolve_connection(python_path, api_path):
     if not api_path:
         return False, "Resolve API path not found"
 
+    python_cmd = str(python_path)
     modules_path = os.path.join(api_path, "Modules")
+
+    if is_wsl():
+        python_cmd = "python.exe"
+        modules_path = os.path.join(wsl_to_win(api_path), "Modules")
+
     test_script = textwrap.dedent(f"""\
         import sys
+        import os
         sys.path.insert(0, {modules_path!r})
         try:
             import DaVinciResolveScript as dvr
@@ -459,7 +523,7 @@ def verify_resolve_connection(python_path, api_path):
 
     try:
         result = subprocess.run(
-            [str(python_path), "-c", test_script],
+            [python_cmd, "-c", test_script],
             capture_output=True, text=True, timeout=10
         )
         output = result.stdout.strip()
@@ -678,7 +742,9 @@ def main():
                 capture_output=True, text=True
             )
             if result.stdout.strip() == "ok":
-                print(f"  MCP SDK:   {green('Installed')}")
+                print(f"  WSL MCP:   {green('Installed')}")
+                if is_wsl():
+                    check_windows_dependencies(project_dir / "requirements.txt")
             else:
                 print(f"  MCP SDK:   {yellow('Missing')} — installing...")
                 install_dependencies(venv_path, project_dir)
