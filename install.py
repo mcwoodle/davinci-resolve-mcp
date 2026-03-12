@@ -56,9 +56,16 @@ def is_mac():     return SYSTEM == "Darwin"
 def is_windows(): return SYSTEM == "Windows"
 def is_linux():   return SYSTEM == "Linux"
 
+def is_wsl():
+    if not is_linux():
+        return False
+    release = platform.uname().release.lower()
+    return bool(os.environ.get("WSL_DISTRO_NAME")) or "wsl" in release or "microsoft" in release
+
 def platform_name():
     if is_mac():     return "macOS"
     if is_windows(): return "Windows"
+    if is_wsl():    return "WSL"
     if is_linux():   return "Linux"
     return SYSTEM
 
@@ -88,6 +95,19 @@ RESOLVE_PATHS = {
             r"C:\Program Files\Blackmagic Design\DaVinci Resolve\Resolve.exe",
         ],
     },
+    "WSL": {
+        # It's likely Davinci is installed on Windows with this MCP server running on WSL.
+        "api": [
+            "/mnt/c/ProgramData/Blackmagic Design/DaVinci Resolve/Support/Developer/Scripting",
+            "/mnt/c/Program Files/Blackmagic Design/DaVinci Resolve/Developer/Scripting",
+        ],
+        "lib": [
+            # fusionscript.dll is on the Windows side; typically not needed directly in WSL
+        ],
+        "app": [
+            # Resolve.exe runs on Windows, not inside WSL
+        ],
+    },
     "Linux": {
         "api": [
             "/opt/resolve/Developer/Scripting",
@@ -107,7 +127,7 @@ RESOLVE_PATHS = {
 
 def find_resolve_paths():
     """Auto-detect DaVinci Resolve installation paths."""
-    candidates = RESOLVE_PATHS.get(SYSTEM, RESOLVE_PATHS["Linux"])
+    candidates = RESOLVE_PATHS.get(platform_name(), RESOLVE_PATHS["Linux"])
     username = os.environ.get("USER", os.environ.get("USERNAME", ""))
 
     api_path = None
@@ -595,23 +615,29 @@ def main():
     if interactive:
         print_step(1, total_steps, "Detecting Platform & DaVinci Resolve")
 
-    print(f"  Platform:  {bold(platform_name())} ({platform.machine()})")
+    current_platform_name = platform_name()
+    print(f"  Platform:  {bold(current_platform_name)} ({platform.machine()})")
 
-    api_path, lib_path = find_resolve_paths()
+    # Check environment for script path if set.
+    env_api = os.environ.get("RESOLVE_SCRIPT_API")
+    if env_api:
+        if not os.path.isdir(env_api):
+            print(f"  {red('Directory not found:')} {env_api}")
+            print(f"  {dim('Please set RESOLVE_SCRIPT_API to a valid path.')}")
+            sys.exit(1)
+        print(f"  {dim('Using environment variable RESOLVE_SCRIPT_API')}")
+        api_path = env_api
+    else:
+        api_path, lib_path = find_resolve_paths()
 
     if api_path:
         print(f"  API Path:  {green(api_path)}")
     else:
         print(f"  API Path:  {red('Not found')}")
-        if is_linux():
-            print(f"  {dim('Tip: DaVinci Resolve typically installs to /opt/resolve/')}")
-            print(f"  {dim('     Set RESOLVE_SCRIPT_API environment variable if installed elsewhere')}")
-
-        # Check environment variable fallback
-        env_api = os.environ.get("RESOLVE_SCRIPT_API")
-        if env_api and os.path.isdir(env_api):
-            api_path = env_api
-            print(f"  {green('Found via $RESOLVE_SCRIPT_API:')} {api_path}")
+        print(dim(f"  Searched API paths:"))
+        for api in RESOLVE_PATHS.get(current_platform_name, []).get("api", []):
+            print(dim(f"    {current_platform_name}: {api}"))
+        print(dim( f"       Set RESOLVE_SCRIPT_API environment variable if installed elsewhere."))
 
     if lib_path:
         print(f"  Library:   {green(lib_path)}")
