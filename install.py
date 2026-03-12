@@ -409,30 +409,25 @@ def get_venv_python(venv_path):
     return venv_path / "bin" / "python"
 
 
-def get_venv_pip(venv_path):
-    """Get the pip executable inside a venv."""
-    if is_windows():
-        return venv_path / "Scripts" / "pip.exe"
-    return venv_path / "bin" / "pip"
 
 
 def install_dependencies(venv_path, project_dir):
     """Install Python dependencies into the venv."""
-    pip = get_venv_pip(venv_path)
+    python_path = get_venv_python(venv_path)
     req_file = project_dir / "requirements.txt"
 
     print(f"  Installing dependencies...")
 
     # Install MCP SDK
     subprocess.run(
-        [str(pip), "install", "-q", "mcp[cli]"],
-        check=True, capture_output=True
+        [str(python_path), "-m", "pip", "install", "mcp[cli]"],
+        check=True
     )
 
     # Install from requirements.txt if it exists
     if req_file.exists():
         subprocess.run(
-            [str(pip), "install", "-q", "-r", str(req_file)],
+            [str(python_path), "-m", "pip", "install", "-q", "-r", str(req_file)],
             check=True, capture_output=True
         )
 
