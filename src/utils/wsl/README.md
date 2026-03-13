@@ -18,7 +18,7 @@ We use a "Launcher" approach to bridge the gap:
 ## Architecture
 
 ```text
-  [ MCP Client ] (e.g., Cursor, Claude Desktop)
+  [ MCP Client ] (e.g. VSCode remote-wsl connection)
         │
         ▼ (stdio)
   [ wsl_bridge_launcher.py ] (WSL / Linux Python)
@@ -35,3 +35,10 @@ We use a "Launcher" approach to bridge the gap:
 - **Windows Python**: Python must be installed on the Windows host and available in the Windows PATH as `python.exe`.
 - **WSL Interop**: WSL must have interop enabled (default) to allow running Windows binaries from Linux.
 - **Dependencies**: The `mcp` and `httpx` packages must be installed in the Windows Python environment. The `install.py` script attempts to do this automatically.
+
+
+## Gotchas - POC Notes
+
+This support was added because I (mcwoodle) use Windows as my primary OS, but I prefer to develop using Linux.  I use VSCode with the remote-wsl extension to connect to my WSL instance, and I want to be able to use this MCP server to control DaVinci Resolve running on my Windows host.  For most people, it makes much more sense to run the MCP server on Windows directly, but this is a potentially useful pattern for those who prefer to develop in Linux.
+
+The python virtual environment setup is also a bit wonky since you need separate venv/'s for the Windows host and the WSL instance.  It's currently the main barrier to pushing this to an actual release.
